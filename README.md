@@ -82,9 +82,9 @@ hours_after: 18                       # future hours in the "upcoming" page, whe
 decimals: 3                           # default 3
 ```
 
-It shows the current price with a cheap / normal / expensive badge, the next hour's change, an hourly bar
-chart (coloured by price level, current hour outlined, the average as a dashed line, hover or tap a bar
-for details) and the best / worst hours, tagged on their bars. Use the arrows (or swipe the chart) to
+It shows the current price with a cheap / normal / expensive badge and the next hour's price and change,
+an hourly bar chart (coloured by price level, current hour marked with a dot, the average as a dashed line,
+hover or tap a bar for details) and the best / worst hours, softly highlighted and labelled on their bars. Use the arrows (or swipe the chart) to
 browse previous days — as many as the *Price history window* option keeps. The default page is the
 rolling upcoming-hours view; once REE publishes tomorrow's prices (~20:30) one more page to its right
 shows all of tomorrow. It follows the Home Assistant theme (light and dark).
@@ -100,9 +100,9 @@ Configure) to tune:
 | Option | Default | Description |
 |--------|---------|-------------|
 | Consumption history window (days) | 25 | Days of consumption requested each update. Endesa only serves the current billing period, so large values may not return older data. |
-| Price history window (days) | 7 | Days of PVPC prices imported each update. |
+| Price history window (days) | 7 | Days of PVPC prices fetched each update; also how many past days the dashboard card can show. |
 | Consumption update interval (hours) | 12 | How often to poll Endesa (max 48). |
-| Price update interval (hours) | 12 | How often to poll REE for prices (max 48). |
+| Price update interval (hours) | 12 | How often to poll REE for prices (max 48). While tomorrow's prices are not published yet (REE releases them ~20:30), it retries every 30 minutes instead. |
 
 Consumption and prices are fetched by two independent coordinators, so they poll on their own schedules —
 prices keep updating even if the Endesa fetch fails.
