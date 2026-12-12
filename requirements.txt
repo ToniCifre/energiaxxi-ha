@@ -1,2 +1,2 @@
 curl-cffi==0.16.3
-homeassistant==2026.10.1
+homeassistant==2026.12.2
