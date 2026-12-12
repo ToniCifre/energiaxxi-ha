@@ -1,6 +1,14 @@
+from pathlib import Path
+
+from homeassistant.components import websocket_api
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.recorder import get_instance
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+import voluptuous as vol
 
 from .const import DOMAIN
 from .coordinator import (
@@ -17,6 +25,36 @@ _LEGACY_PRICE_STATISTIC_ID = f"{DOMAIN}:pvpc_price"
 
 PLATFORMS = [Platform.SENSOR]
 SERVICE_CLEAR_STATISTICS = "clear_statistics"
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+# Lovelace card shipped with the integration (custom:energiaxxi-pvpc-card).
+CARD_FILE = Path(__file__).parent / "frontend" / "energiaxxi-pvpc-card.js"
+CARD_URL = f"/{DOMAIN}/energiaxxi-pvpc-card.js"
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the dashboard card and load it on every frontend, no resource needed."""
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(CARD_FILE), cache_headers=True)]
+    )
+    # The file's mtime busts the browser cache whenever the card is updated.
+    mtime = await hass.async_add_executor_job(lambda: int(CARD_FILE.stat().st_mtime))
+    add_extra_js_url(hass, f"{CARD_URL}?v={mtime}")
+    websocket_api.async_register_command(hass, ws_prices)
+    return True
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/prices"})
+@callback
+def ws_prices(hass: HomeAssistant, connection, msg: dict) -> None:
+    """All fetched hourly PVPC prices (past days included) for the dashboard card,
+    which would be too large to keep as a recorded state attribute."""
+    prices: dict[str, float] = {}
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        for dt, price in sorted(entry.runtime_data.price.prices_by_dt.items()):
+            prices[dt.isoformat()] = price
+    connection.send_result(msg["id"], {"prices": prices})
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EnergiaxxiConfigEntry) -> bool:

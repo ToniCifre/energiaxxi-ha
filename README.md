@@ -68,6 +68,30 @@ Once configured, the hourly consumption shows up in the Energy dashboard:
   <img src="images/electricity_usage.png" alt="Hourly electricity usage" width="720">
 </p>
 
+### PVPC price card
+
+The integration ships its own dashboard card and loads it automatically — no extra resource or HACS
+frontend plugin needed. Add it from the card picker (*Energiaxxi PVPC*) or in YAML:
+
+```yaml
+type: custom:energiaxxi-pvpc-card
+entity: sensor.energiaxxi_pvpc_price  # optional, this is the default
+title: Precio PVPC                    # optional
+hours_before: 6                       # past hours in the "upcoming" page (default 6)
+hours_after: 18                       # future hours in the "upcoming" page, when published (default 18)
+decimals: 3                           # default 3
+```
+
+It shows the current price with a cheap / normal / expensive badge, the next hour's change, an hourly bar
+chart (coloured by price level, current hour outlined, the average as a dashed line, hover or tap a bar
+for details) and the best / worst hours, tagged on their bars. Use the arrows (or swipe the chart) to
+browse previous days — as many as the *Price history window* option keeps. The default page is the
+rolling upcoming-hours view; once REE publishes tomorrow's prices (~20:30) one more page to its right
+shows all of tomorrow. It follows the Home Assistant theme (light and dark).
+
+The card reads past days through the `energiaxxi/prices` websocket command, so they are not stored as a
+recorded state attribute.
+
 ### Options
 
 After adding the integration, open its **Configure** dialog (Settings → Devices & Services → Energiaxxi →
@@ -90,6 +114,7 @@ prices keep updating even if the Endesa fetch fails.
 - `custom_components/energiaxxi/coordinator.py` — separate price and consumption `DataUpdateCoordinator`s that fetch data and import statistics.
 - `custom_components/energiaxxi/statistics.py` — imports the energy and cost external statistics.
 - `custom_components/energiaxxi/sensor.py` — the PVPC price sensors (current, next hour, cheapest/most expensive).
+- `custom_components/energiaxxi/frontend/energiaxxi-pvpc-card.js` — the `custom:energiaxxi-pvpc-card` dashboard card, served and auto-loaded by the integration.
 - `custom_components/energiaxxi/config_flow.py` — configuration and options flow for the Home Assistant UI.
 - `custom_components/energiaxxi/common.py`, `const.py` — shared utilities and constants.
 - `custom_components/energiaxxi/manifest.json` — integration metadata and dependencies.
