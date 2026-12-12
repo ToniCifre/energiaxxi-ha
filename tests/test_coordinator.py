@@ -160,3 +160,24 @@ def test_current_price_none_when_missing():
     coord = _bare_price_coordinator(_AllDaysPrices())
     coord.prices_by_dt = {}
     assert coord.current_price() is None
+
+
+# --- _refresh_interval ------------------------------------------------------
+
+def _interval_coordinator(prices_by_dt, configured_hours=12):
+    coord = _bare_price_coordinator(_AllDaysPrices())
+    coord.configured_interval = timedelta(hours=configured_hours)
+    coord.prices_by_dt = prices_by_dt
+    return coord
+
+
+def test_refresh_interval_retries_while_tomorrow_missing():
+    today = datetime.now(TZ).replace(minute=0, second=0, microsecond=0)
+    coord = _interval_coordinator({today: 0.2})
+    assert coord._refresh_interval() == coord_mod.TOMORROW_RETRY_INTERVAL
+
+
+def test_refresh_interval_configured_once_tomorrow_known():
+    tomorrow = datetime.now(TZ).replace(minute=0, second=0, microsecond=0) + timedelta(days=1)
+    coord = _interval_coordinator({tomorrow: 0.2})
+    assert coord._refresh_interval() == timedelta(hours=12)

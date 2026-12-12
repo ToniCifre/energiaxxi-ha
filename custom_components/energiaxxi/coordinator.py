@@ -36,6 +36,10 @@ from .statistics import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# While tomorrow's prices are missing (REE publishes them ~20:30), poll this often
+# instead of the configured interval, so they are ready before midnight.
+TOMORROW_RETRY_INTERVAL = timedelta(minutes=30)
+
 type EnergiaxxiConfigEntry = ConfigEntry[EnergiaxxiRuntimeData]
 
 
@@ -59,6 +63,7 @@ class EnergiaxxiPriceCoordinator(DataUpdateCoordinator):
             config_entry=entry,
             update_interval=timedelta(hours=interval),
         )
+        self.configured_interval = timedelta(hours=interval)
         self.prices = PvpcPriceAPI()
         self.currency = hass.config.currency
         self.price_days = entry.options.get(CONF_PRICE_DAYS, DEFAULT_PRICE_DAYS)
@@ -102,17 +107,29 @@ class EnergiaxxiPriceCoordinator(DataUpdateCoordinator):
             try:
                 prices = self.prices.get_day_prices(day)
             except PvpcPriceError as err:
-                _LOGGER.warning("Skipping prices for %s: %s", day, err)
+                # Tomorrow's prices only exist after REE publishes them (~20:30);
+                # until then the API answers 502, which is expected.
+                log = _LOGGER.debug if day > today else _LOGGER.warning
+                log("Skipping prices for %s: %s", day, err)
                 continue
             for hour, price in prices.items():
                 dt = datetime(day.year, day.month, day.day, hour, tzinfo=self.prices.tz)
                 points.append((dt, price))
         return points
 
+    def _refresh_interval(self) -> timedelta:
+        """Configured interval, or a short retry while tomorrow's prices are missing.
+        Already-fetched days are cached, so a retry costs a single request."""
+        tomorrow = datetime.now(self.prices.tz).date() + timedelta(days=1)
+        if any(dt.date() == tomorrow for dt in self.prices_by_dt):
+            return self.configured_interval
+        return min(self.configured_interval, TOMORROW_RETRY_INTERVAL)
+
     async def _async_update_data(self):
         # Prices feed the PVPC sensors; they are not imported as a statistic.
         points = await self.hass.async_add_executor_job(self._fetch_prices, self.price_days)
         self.prices_by_dt = dict(points)
+        self.update_interval = self._refresh_interval()
         return points
 
 
