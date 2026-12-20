@@ -23,7 +23,7 @@ from .statistics import cost_statistic_id, energy_statistic_id
 # Todo: remove
 _LEGACY_PRICE_STATISTIC_ID = f"{DOMAIN}:pvpc_price"
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 SERVICE_CLEAR_STATISTICS = "clear_statistics"
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)

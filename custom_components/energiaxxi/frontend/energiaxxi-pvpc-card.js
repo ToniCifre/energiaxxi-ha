@@ -5,25 +5,23 @@
  * type: custom:energiaxxi-pvpc-card
  * entity: sensor.energiaxxi_pvpc_price   # optional
  * title: Precio PVPC                     # optional
- * hours_before: 6                        # past hours in the "upcoming" page
- * hours_after: 18                        # future hours in the "upcoming" page (if published)
  * decimals: 3
+ * best_window: 3                         # cheapest run of N consecutive hours (0 = off)
+ * tariff_periods: true                   # shade the 2.0TD peak / mid-peak periods
  *
- * Pages: one per past day (00–23h, from the energiaxxi/prices websocket command),
- * then today, the rolling "upcoming" window around the current hour (default page),
- * and tomorrow once it is published.
+ * Pages: one per day (00–23h). Past days come from the energiaxxi/prices websocket
+ * command; today is the default page and tomorrow is added once it is published.
  */
 
 const CARD_TYPE = "energiaxxi-pvpc-card";
 const HOUR_MS = 3600 * 1000;
-const NOW_PAGE = "now";
 const SWIPE_PX = 50;
 
 const DEFAULTS = {
   entity: "sensor.energiaxxi_pvpc_price",
-  hours_before: 6,
-  hours_after: 18,
   decimals: 3,
+  best_window: 3,
+  tariff_periods: true,
 };
 
 const STRINGS = {
@@ -33,10 +31,6 @@ const STRINGS = {
     cheap: "Barato",
     normal: "Normal",
     expensive: "Caro",
-    best: "Mejor hora",
-    worst: "Peor hora",
-    bestTag: "Mejor",
-    worstTag: "Peor",
     min: "Más barata",
     max: "Más cara",
     minTag: "Mín",
@@ -47,19 +41,18 @@ const STRINGS = {
     today: "Hoy",
     yesterday: "Ayer",
     tomorrow: "Mañana",
-    upcoming: "Próximas horas",
-    backToNow: "Ahora",
     prev: "Día anterior",
     nextPage: "Día siguiente",
     noData: "Aún no hay precios disponibles",
     notFound: "Entidad no encontrada",
     chart: "Precio por hora",
+    periods: { p1: "Punta", p2: "Llano", p3: "Valle" },
     labels: {
       entity: "Entidad",
       title: "Título",
-      hours_before: "Horas pasadas",
-      hours_after: "Horas futuras",
       decimals: "Decimales",
+      best_window: "Mejor franja (horas, 0 = no)",
+      tariff_periods: "Franjas de peaje 2.0TD",
     },
   },
   en: {
@@ -68,10 +61,6 @@ const STRINGS = {
     cheap: "Cheap",
     normal: "Normal",
     expensive: "Expensive",
-    best: "Best hour",
-    worst: "Worst hour",
-    bestTag: "Best",
-    worstTag: "Worst",
     min: "Cheapest",
     max: "Priciest",
     minTag: "Min",
@@ -82,24 +71,32 @@ const STRINGS = {
     today: "Today",
     yesterday: "Yesterday",
     tomorrow: "Tomorrow",
-    upcoming: "Upcoming hours",
-    backToNow: "Now",
     prev: "Previous day",
     nextPage: "Next day",
     noData: "No prices available yet",
     notFound: "Entity not found",
     chart: "Hourly price",
+    periods: { p1: "Peak", p2: "Mid-peak", p3: "Off-peak" },
     labels: {
       entity: "Entity",
       title: "Title",
-      hours_before: "Past hours",
-      hours_after: "Future hours",
       decimals: "Decimals",
+      best_window: "Best window (hours, 0 = off)",
+      tariff_periods: "2.0TD tariff periods",
     },
   },
 };
 
 const LEVELS = ["cheap", "normal", "expensive"];
+
+// 2.0TD access tariff periods (CNMC Circular 3/2020), peninsula and Balearics:
+// weekends and fixed-date national holidays are off-peak (P3) all day.
+const HOLIDAYS = ["01-01", "01-06", "05-01", "08-15", "10-12", "11-01", "12-06", "12-08", "12-25"];
+const tariffPeriod = (date, hour) => {
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  if (weekday === 0 || weekday === 6 || HOLIDAYS.includes(date.slice(5)) || hour < 8) return "p3";
+  return (hour >= 10 && hour < 14) || (hour >= 18 && hour < 22) ? "p1" : "p2";
+};
 
 // mdi:chevron-left / mdi:chevron-right
 const CHEVRON_LEFT = "M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z";
@@ -171,7 +168,7 @@ const STYLE = `
   .nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
   .nav button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
   .nav button:disabled { opacity: 0.25; cursor: default; }
-  .nav button.now {
+  .nav button.today {
     padding: 0 12px; color: var(--primary-color);
     background: color-mix(in srgb, var(--primary-color) 12%, transparent);
   }
@@ -199,10 +196,6 @@ const STYLE = `
     filter: saturate(1.15) brightness(1.08);
     box-shadow: 0 0 12px 1px color-mix(in srgb, var(--lvl) 55%, transparent);
   }
-  .nowdot {
-    position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
-    width: 4px; height: 4px; border-radius: 50%; background: var(--primary-text-color);
-  }
   .bar.hover { filter: brightness(1.15) saturate(1.1); opacity: 1; }
   .tag {
     position: absolute; left: 50%; transform: translateX(-50%); margin-bottom: 3px; z-index: 1;
@@ -211,6 +204,20 @@ const STYLE = `
   }
   .tag.start { left: 0; transform: none; }
   .tag.end { left: auto; right: 0; transform: none; }
+  .band {
+    position: absolute; top: 0; bottom: 0; pointer-events: none;
+    background: color-mix(in srgb, var(--primary-text-color) var(--band, 0%), transparent);
+  }
+  .band.p1 { --band: 9%; }
+  .band.p2 { --band: 4.5%; }
+  .band span {
+    position: absolute; top: -15px; left: 4px; right: 0; overflow: hidden; white-space: nowrap;
+    font-size: 10px; line-height: 12px; color: var(--pvpc-muted);
+  }
+  .win {
+    position: absolute; bottom: -7px; height: 3px; border-radius: 2px; pointer-events: none;
+    background: var(--primary-color);
+  }
   .avg {
     position: absolute; left: 0; right: 0; height: 0; pointer-events: none;
     border-top: 1px dashed var(--pvpc-muted); opacity: 0.7;
@@ -219,15 +226,6 @@ const STYLE = `
     position: absolute; right: 0; bottom: 2px; padding: 0 4px; border-radius: 4px;
     font-size: 10px; color: var(--pvpc-muted); background: var(--pvpc-bg);
   }
-  .midnight {
-    position: absolute; top: -18px; bottom: 0; width: 0; pointer-events: none;
-    border-left: 1px solid var(--divider-color, rgba(127,127,127,.3));
-  }
-  .midnight span {
-    position: absolute; top: 0; left: 5px; white-space: nowrap;
-    font-size: 11px; font-weight: 600; color: var(--primary-text-color);
-  }
-  .midnight.end span { left: auto; right: 5px; }
   .axis { display: flex; gap: 2px; margin-top: 10px; height: 14px; }
   .axis span {
     flex: 1; min-width: 0; overflow: visible; white-space: nowrap; text-align: center;
@@ -292,7 +290,7 @@ class EnergiaxxiPvpcCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._page = NOW_PAGE;
+    this._page = null; // null = today, so the card follows the date change at midnight
     this._wsPrices = null;
     this._rows = [];
     this._tipTimer = null;
@@ -311,11 +309,11 @@ class EnergiaxxiPvpcCard extends HTMLElement {
           type: "grid",
           name: "",
           schema: [
-            { name: "hours_before", selector: { number: { min: 0, max: 24, mode: "box" } } },
-            { name: "hours_after", selector: { number: { min: 1, max: 24, mode: "box" } } },
+            { name: "decimals", selector: { number: { min: 1, max: 5, mode: "box" } } },
+            { name: "best_window", selector: { number: { min: 0, max: 12, mode: "box" } } },
           ],
         },
-        { name: "decimals", selector: { number: { min: 1, max: 5, mode: "box" } } },
+        { name: "tariff_periods", selector: { boolean: {} } },
       ],
       computeLabel: (schema) => STRINGS[EnergiaxxiPvpcCard._lang].labels[schema.name],
     };
@@ -394,12 +392,6 @@ class EnergiaxxiPvpcCard extends HTMLElement {
       }));
   }
 
-  _windowRows(all, curT) {
-    const from = curT - Number(this._config.hours_before) * HOUR_MS;
-    const to = curT + Number(this._config.hours_after) * HOUR_MS;
-    return all.filter((r) => r.t >= from && r.t <= to);
-  }
-
   _dayLabel(date, today) {
     if (date === today) return this._t.today;
     if (date === shiftDate(today, 1)) return this._t.tomorrow;
@@ -420,8 +412,8 @@ class EnergiaxxiPvpcCard extends HTMLElement {
   }
 
   _go(page, animate = true) {
-    if (page === this._page) return;
-    this._page = page;
+    if (page === this._day) return;
+    this._page = page === this._today ? null : page;
     this._animate = animate;
     this._render();
   }
@@ -440,9 +432,9 @@ class EnergiaxxiPvpcCard extends HTMLElement {
     const curT = Date.parse(attrs.current) || Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
     const all = this._allRows(curT);
     const today = attrs.current ? String(attrs.current).slice(0, 10) : all.find((r) => r.now)?.date;
-    const windowRows = this._windowRows(all, curT);
+    const todayRows = all.filter((r) => r.date === today);
 
-    if (!windowRows.length) {
+    if (!todayRows.length) {
       this._shell(`
         <div class="header" role="button" tabindex="0">
           <div class="title"><ha-icon icon="mdi:flash"></ha-icon>${title}</div>
@@ -452,23 +444,21 @@ class EnergiaxxiPvpcCard extends HTMLElement {
       return;
     }
 
-    // Pages: every day up to today (full 00–23h), then the rolling window, then
-    // tomorrow once REE has published it and the window doesn't already show all of it.
-    const pages = [...new Set(all.map((r) => r.date))].filter((d) => d <= today);
-    pages.push(NOW_PAGE);
+    // Pages: every day up to today, then tomorrow once REE has published it.
     const tomorrow = shiftDate(today, 1);
-    const windowEnd = windowRows[windowRows.length - 1].t;
-    if (all.some((r) => r.date === tomorrow && r.t > windowEnd)) pages.push(tomorrow);
-    if (!pages.includes(this._page)) this._page = NOW_PAGE;
+    const pages = [...new Set(all.map((r) => r.date))].filter((d) => d <= tomorrow);
+    if (!pages.includes(this._page)) this._page = null;
+    const day = this._page ?? today;
     this._pages = pages;
-    const pageIdx = pages.indexOf(this._page);
-    const isNow = this._page === NOW_PAGE;
-    const rows = isNow ? windowRows : all.filter((r) => r.date === this._page);
-    this._rows = rows;
+    this._day = day;
     this._today = today;
+    const pageIdx = pages.indexOf(day);
+    const isToday = day === today;
+    const rows = isToday ? todayRows : all.filter((r) => r.date === day);
+    this._rows = rows;
 
-    // Colour levels split the visible prices in thirds; the header badge always
-    // uses the "upcoming" window so it doesn't change while browsing days.
+    // Colour levels split the day's prices in thirds; the header badge always
+    // uses today's prices so it doesn't change while browsing days.
     const levelFn = (list) => {
       const ps = list.map((r) => r.p);
       const lo = Math.min(...ps);
@@ -480,7 +470,7 @@ class EnergiaxxiPvpcCard extends HTMLElement {
 
     const state = Number(this._stateObj.state);
     const current = Number.isFinite(state) ? state : all.find((r) => r.now)?.p;
-    const curLevel = current !== undefined ? levelFn(windowRows)(current) : "normal";
+    const curLevel = current !== undefined ? levelFn(todayRows)(current) : "normal";
     const nextRow = all.find((r) => r.t === curT + HOUR_MS);
     const unit = this._unit();
 
@@ -495,77 +485,86 @@ class EnergiaxxiPvpcCard extends HTMLElement {
       nextHtml = `<div class="next" title="${label}" aria-label="${label}"><strong>${this._fmt(nextRow.p)}</strong>${delta}</div>`;
     }
 
-    // Highlighted hours: best/worst still ahead in the rolling window, min/max of a day page.
-    const pool = isNow ? rows.filter((r) => r.t >= curT) : rows;
-    const low = pool.length ? pool.reduce((a, b) => (b.p < a.p ? b : a)) : undefined;
-    const high = pool.length ? pool.reduce((a, b) => (b.p > a.p ? b : a)) : undefined;
-    const lowTag = isNow ? t.bestTag : t.minTag;
-    const highTag = isNow ? t.worstTag : t.maxTag;
-
-    const dayPrices = all.filter((r) => r.date === (isNow ? today : this._page)).map((r) => r.p);
-    const avg = isNow && Number.isFinite(Number(attrs.average))
+    const low = rows.reduce((a, b) => (b.p < a.p ? b : a));
+    const high = rows.reduce((a, b) => (b.p > a.p ? b : a));
+    const avg = isToday && Number.isFinite(Number(attrs.average))
       ? Number(attrs.average)
-      : dayPrices.length ? dayPrices.reduce((a, b) => a + b, 0) / dayPrices.length : NaN;
+      : rows.reduce((a, r) => a + r.p, 0) / rows.length;
 
-    const hi = Math.max(...rows.map((r) => r.p));
-    const scale = hi * 1.15 || 1; // headroom for the best/worst tags
-    const dimPast = isNow || this._page === today;
+    const hi = high.p;
+    const scale = hi * 1.15 || 1; // headroom for the min/max tags
     const n = rows.length;
 
     const bars = rows
       .map((r, i) => {
-        const marked = r === low ? lowTag : r === high ? highTag : "";
-        const cls = ["bar", `lvl-${r.level}`, dimPast && r.past && "past", marked && "mark"]
+        const marked = r === low ? t.minTag : r === high ? t.maxTag : "";
+        const cls = ["bar", `lvl-${r.level}`, isToday && r.past && "past", marked && "mark"]
           .filter(Boolean).join(" ");
         const height = ((r.p / scale) * 100).toFixed(2);
         const edge = i < 2 ? " start" : i > n - 3 ? " end" : "";
         const tag = marked
           ? `<span class="tag lvl-${r.level}${edge}" style="bottom:${height}%">${marked}</span>`
           : "";
-        const dot = r.now ? `<span class="nowdot"></span>` : "";
-        return `<div class="col"><div class="${cls}" style="height:${height}%"></div>${tag}${dot}</div>`;
+        return `<div class="col"><div class="${cls}" style="height:${height}%"></div>${tag}</div>`;
       })
       .join("");
 
     const axis = rows
       .map((r) => `<span>${r.hour % 3 === 0 ? pad2(r.hour) : ""}</span>`)
       .join("");
-    const midnights = rows
-      .map((r, i) =>
-        i > 0 && r.date !== rows[i - 1].date
-          ? `<div class="midnight${i / n > 0.8 ? " end" : ""}" style="left:${((i / n) * 100).toFixed(3)}%"><span>${escapeHtml(this._dayLabel(r.date, today))}</span></div>`
-          : ""
-      )
-      .join("");
+    const pos = (i) => ((i / n) * 100).toFixed(3);
+    let bands = "";
+    if (this._config.tariff_periods) {
+      for (let i = 0; i < n; ) {
+        const period = tariffPeriod(day, rows[i].hour);
+        let j = i;
+        while (j < n && tariffPeriod(day, rows[j].hour) === period) j++;
+        const label = j - i >= 4 ? `<span>${t.periods[period]}</span>` : "";
+        bands += `<div class="band ${period}" style="left:${pos(i)}%;width:${pos(j - i)}%">${label}</div>`;
+        i = j;
+      }
+    }
+
+    // Cheapest run of N consecutive hours of the day.
+    const size = Math.floor(Number(this._config.best_window));
+    let best;
+    if (size > 0 && size < n) {
+      const runs = [];
+      for (let i = 0; i + size <= n; i++) {
+        const slice = rows.slice(i, i + size);
+        runs.push({ i, avg: slice.reduce((a, r) => a + r.p, 0) / size });
+      }
+      best = runs.reduce((a, b) => (b.avg < a.avg ? b : a));
+    }
+    const winBar = best
+      ? `<div class="win" style="left:${pos(best.i)}%;width:${pos(size)}%"></div>`
+      : "";
+
     const avgLine = Number.isFinite(avg) && avg > 0
       ? `<div class="avg" style="bottom:${((avg / scale) * 100).toFixed(2)}%"><span>${t.average} ${this._fmt(avg)}</span></div>`
       : "";
 
-    const chip = (label, row) => row
-      ? `<button class="chip lvl-${row.level}" data-index="${rows.indexOf(row)}">
+    const chip = (label, row) => `<button class="chip lvl-${row.level}" data-index="${rows.indexOf(row)}">
            <div class="k">${label}</div>
            <div class="v">${this._fmt(row.p)}</div>
-           <div class="t">${pad2(row.hour)}${isNow ? ` · ${escapeHtml(this._dayLabel(row.date, today))}` : ""}</div>
-         </button>`
-      : "";
+           <div class="t">${pad2(row.hour)}:00 H</div>
+         </button>`;
     const avgChip = Number.isFinite(avg)
-      ? `<div class="chip"><div class="k">${isNow ? t.avgToday : t.avgDay}</div><div class="v">${this._fmt(avg)}</div><div class="t">${unit}</div></div>`
+      ? `<div class="chip"><div class="k">${isToday ? t.avgToday : t.avgDay}</div><div class="v">${this._fmt(avg)}</div><div class="t">${unit}</div></div>`
       : "";
 
-    // "Hoy 12 dic" / "Ayer 11 dic"; older days just "Lun, 7 dic"
-    const named = !isNow && this._page >= shiftDate(today, -1);
-    const longDate = isNow ? "" : this._longDate(this._page);
-    const pageLabel = isNow
-      ? t.upcoming
-      : named
-        ? `${escapeHtml(this._dayLabel(this._page, today))}<small>${escapeHtml(longDate)}</small>`
-        : escapeHtml(longDate.charAt(0).toUpperCase() + longDate.slice(1));
+    // "Hoy 12 dic" / "Ayer 11 dic" / "Mañana 13 dic"; older days just "Lun, 7 dic"
+    const named = day >= shiftDate(today, -1);
+    const longDate = this._longDate(day);
+    const pageLabel = named
+      ? `${escapeHtml(this._dayLabel(day, today))}<small>${escapeHtml(longDate)}</small>`
+      : escapeHtml(longDate.charAt(0).toUpperCase() + longDate.slice(1));
     const dots = pages.length > 1
       ? `<div class="dots" aria-hidden="true">${pages.map((_, i) => `<span class="${i === pageIdx ? "on" : ""}"></span>`).join("")}</div>`
       : "";
     const svg = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
 
-    const summary = `${t.chart}: ${rows.length}h, ${this._fmt(Math.min(...rows.map((r) => r.p)))}–${this._fmt(hi)} ${unit}`;
+    const summary = `${t.chart}: ${rows.length}h, ${this._fmt(low.p)}–${this._fmt(hi)} ${unit}`;
 
     this._shell(`
       <div class="header lvl-${curLevel}" role="button" tabindex="0">
@@ -580,22 +579,23 @@ class EnergiaxxiPvpcCard extends HTMLElement {
       </div>
       <div class="nav">
         <div class="label" aria-live="polite">${pageLabel}</div>
-        ${isNow ? "" : `<button class="now" data-go="${NOW_PAGE}">${t.backToNow}</button>`}
+        ${day < today ? `<button class="today" data-go="${today}">${t.today}</button>` : ""}
         <button data-go="${pages[pageIdx - 1] ?? ""}" aria-label="${t.prev}" ${pageIdx > 0 ? "" : "disabled"}>${svg(CHEVRON_LEFT)}</button>
         <button data-go="${pages[pageIdx + 1] ?? ""}" aria-label="${t.nextPage}" ${pageIdx < pages.length - 1 ? "" : "disabled"}>${svg(CHEVRON_RIGHT)}</button>
       </div>
       <div class="chart${this._animate ? " anim" : ""}">
         <div class="plot" role="img" aria-label="${escapeHtml(summary)}">
+          ${bands}
           <div class="bars">${bars}</div>
-          ${midnights}
+          ${winBar}
           ${avgLine}
           <div class="tip" aria-live="polite"></div>
         </div>
         <div class="axis" aria-hidden="true">${axis}</div>
       </div>
       <div class="chips">
-        ${chip(isNow ? t.best : t.min, low)}
-        ${chip(isNow ? t.worst : t.max, high)}
+        ${chip(t.min, low)}
+        ${chip(t.max, high)}
         ${avgChip}
       </div>
       ${dots}`);
@@ -656,7 +656,7 @@ class EnergiaxxiPvpcCard extends HTMLElement {
       if (start === undefined) return;
       const dx = e.clientX - start;
       if (Math.abs(dx) < SWIPE_PX) return;
-      const idx = this._pages.indexOf(this._page) + (dx < 0 ? 1 : -1);
+      const idx = this._pages.indexOf(this._day) + (dx < 0 ? 1 : -1);
       if (idx >= 0 && idx < this._pages.length) this._go(this._pages[idx]);
     });
     plot.addEventListener("pointercancel", () => (this._swipeX = undefined));
@@ -682,7 +682,8 @@ class EnergiaxxiPvpcCard extends HTMLElement {
 
     this.shadowRoot.querySelectorAll(".bar").forEach((b, j) => b.classList.toggle("hover", j === i));
     tip.className = `tip show lvl-${r.level}`;
-    tip.innerHTML = `<div class="when">${escapeHtml(this._dayLabel(r.date, this._today))} · ${this._range(r)}</div>
+    const period = this._config.tariff_periods ? ` · ${this._t.periods[tariffPeriod(r.date, r.hour)]}` : "";
+    tip.innerHTML = `<div class="when">${escapeHtml(this._dayLabel(r.date, this._today))} · ${this._range(r)}${period}</div>
       <div class="val"><span class="dot"></span>${this._fmt(r.p)} ${this._unit()}</div>`;
     // keep the tooltip inside the card
     const half = tip.offsetWidth / 2;

@@ -11,10 +11,12 @@ import voluptuous as vol
 
 from .api import EnergiaxxiAPI, InvalidCredentialsError, IncapsulaDetectedError
 from .const import (
+    CONF_CHEAP_HOURS,
     CONF_CONSUMPTION_INTERVAL_HOURS,
     CONF_HISTORY_DAYS,
     CONF_PRICE_DAYS,
     CONF_PRICE_INTERVAL_HOURS,
+    DEFAULT_CHEAP_HOURS,
     DEFAULT_CONSUMPTION_INTERVAL_HOURS,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_PRICE_DAYS,
@@ -146,6 +148,10 @@ class EnergiaxxiOptionsFlow(config_entries.OptionsFlow):
                         options, CONF_PRICE_INTERVAL_HOURS, DEFAULT_PRICE_INTERVAL_HOURS
                     ),
                 ): number_box(1, 48),
+                vol.Required(
+                    CONF_CHEAP_HOURS,
+                    default=options.get(CONF_CHEAP_HOURS, DEFAULT_CHEAP_HOURS),
+                ): number_box(1, 23),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

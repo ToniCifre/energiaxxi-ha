@@ -47,10 +47,13 @@ This repository contains a simple custom integration for Home Assistant that ret
 - **PVPC price sensors** (live entities, under an *Energiaxxi PVPC* device), refreshed at the top of every
   hour:
   - `sensor.energiaxxi_pvpc_price` — current-hour price. Its `prices` attribute holds a ±24h window
-    (ISO-datetime keyed), plus `current` and today's `min`/`max`/`average`.
+    (ISO-datetime keyed, not recorded in the database), plus `current` and today's `min`/`max`/`average`.
   - `sensor.energiaxxi_pvpc_price_next_hour` — next hour's price.
   - `sensor.energiaxxi_pvpc_cheapest_hour` / `sensor.energiaxxi_pvpc_most_expensive_hour` — timestamp of
     today's cheapest / most expensive hour (price in the attributes).
+  - `binary_sensor.energiaxxi_pvpc_cheap_hour` — on while the current hour is one of today's N cheapest
+    (N = *Cheap hours per day* option, default 6). Attributes: `hours` (today's cheap hours, ISO
+    datetimes), `rank` (current hour, 1 = cheapest) and `cheap_hours` (N).
 
 ### Adding it to the Energy dashboard
 
@@ -77,17 +80,25 @@ frontend plugin needed. Add it from the card picker (*Energiaxxi PVPC*) or in YA
 type: custom:energiaxxi-pvpc-card
 entity: sensor.energiaxxi_pvpc_price  # optional, this is the default
 title: Precio PVPC                    # optional
-hours_before: 6                       # past hours in the "upcoming" page (default 6)
-hours_after: 18                       # future hours in the "upcoming" page, when published (default 18)
 decimals: 3                           # default 3
+best_window: 3                        # cheapest run of N consecutive hours, 0 = off (default 3)
+tariff_periods: true                  # shade the 2.0TD peak / mid-peak periods (default true)
 ```
 
 It shows the current price with a cheap / normal / expensive badge and the next hour's price and change,
-an hourly bar chart (coloured by price level, current hour marked with a dot, the average as a dashed line,
-hover or tap a bar for details) and the best / worst hours, softly highlighted and labelled on their bars. Use the arrows (or swipe the chart) to
-browse previous days — as many as the *Price history window* option keeps. The default page is the
-rolling upcoming-hours view; once REE publishes tomorrow's prices (~20:30) one more page to its right
-shows all of tomorrow. It follows the Home Assistant theme (light and dark).
+an hourly bar chart of the day (00–23h, coloured by price level, past hours dimmed, the average
+as a dashed line, hover or tap a bar for details) and the cheapest / priciest hours, softly highlighted and labelled
+on their bars. It opens on today; use the arrows (or swipe the chart) to browse previous days — as many as the
+*Price history window* option keeps — and, once REE publishes tomorrow's prices (~20:30), tomorrow.
+
+- **Best window**: the cheapest run of `best_window` consecutive hours of the day (e.g. for the washing
+  machine or EV charging) is underlined on the chart.
+- **2.0TD periods**: peak (*punta*, 10–14h and 18–22h) and mid-peak (*llano*, 8–10h, 14–18h, 22–24h)
+  are shaded behind the bars; off-peak (*valle*) is left clear. Weekends and fixed-date national holidays
+  are off-peak all day, as defined by CNMC Circular 3/2020. The rules are built into the card; nothing
+  is fetched.
+
+It follows the Home Assistant theme (light and dark).
 
 The card reads past days through the `energiaxxi/prices` websocket command, so they are not stored as a
 recorded state attribute.
@@ -103,9 +114,15 @@ Configure) to tune:
 | Price history window (days) | 7 | Days of PVPC prices fetched each update; also how many past days the dashboard card can show. |
 | Consumption update interval (hours) | 12 | How often to poll Endesa (max 48). |
 | Price update interval (hours) | 12 | How often to poll REE for prices (max 48). While tomorrow's prices are not published yet (REE releases them ~20:30), it retries every 30 minutes instead. |
+| Cheap hours per day | 6 | How many of the day's cheapest hours turn on `binary_sensor.energiaxxi_pvpc_cheap_hour`. |
 
 Consumption and prices are fetched by two independent coordinators, so they poll on their own schedules —
 prices keep updating even if the Endesa fetch fails.
+
+### Deploying to a Home Assistant server
+
+`scripts/deploy.sh` copies `custom_components/energiaxxi` to the HA config folder with `scp -r`
+(`HA_HOST`, default `domotich@domoreaper`). Restart Home Assistant afterwards for Python changes.
 
 ### Main component files
 
@@ -114,6 +131,8 @@ prices keep updating even if the Endesa fetch fails.
 - `custom_components/energiaxxi/coordinator.py` — separate price and consumption `DataUpdateCoordinator`s that fetch data and import statistics.
 - `custom_components/energiaxxi/statistics.py` — imports the energy and cost external statistics.
 - `custom_components/energiaxxi/sensor.py` — the PVPC price sensors (current, next hour, cheapest/most expensive).
+- `custom_components/energiaxxi/binary_sensor.py` — the PVPC cheap-hour binary sensor.
+- `custom_components/energiaxxi/entity.py` — shared base for the PVPC entities (device, hourly refresh).
 - `custom_components/energiaxxi/frontend/energiaxxi-pvpc-card.js` — the `custom:energiaxxi-pvpc-card` dashboard card, served and auto-loaded by the integration.
 - `custom_components/energiaxxi/config_flow.py` — configuration and options flow for the Home Assistant UI.
 - `custom_components/energiaxxi/common.py`, `const.py` — shared utilities and constants.
